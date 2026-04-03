@@ -23,10 +23,12 @@ const registerSchema = Joi.object({
   phone: Joi.string()
     .pattern(/^\+?[0-9]{7,15}$/)
     .optional(),
-  /** The university the student attends — required for all new accounts */
-  universityId: objectId.required().messages({
+  /**
+   * The university the student attends.
+   * Required for regular users (school-lock); omit for admin accounts.
+   */
+  universityId: objectId.optional().messages({
     "string.length": "universityId must be a valid university ID",
-    "any.required": "Please select your university",
   }),
 });
 

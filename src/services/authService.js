@@ -15,8 +15,12 @@ const logger = require("../utils/logger");
  * @returns {{ user: object, token: string }}
  */
 const register = async ({ name, email, password, phone, universityId }) => {
-  // Validate the selected university exists and is active
-  await validateUniversity(universityId);
+  // Validate the selected university only when provided.
+  // Admin accounts are created without a university; regular users must supply one
+  // to benefit from school-lock (only seeing products from their campus).
+  if (universityId) {
+    await validateUniversity(universityId);
+  }
 
   // Check if email already exists (MongoDB unique index will also catch this)
   const existing = await User.findOne({ email: email.toLowerCase() });

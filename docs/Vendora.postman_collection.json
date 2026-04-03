@@ -60,8 +60,8 @@
       "name": "🔐 Auth",
       "item": [
         {
-          "name": "Register",
-          "description": "Create a new user account. `universityId` is required — fetch one from GET /universities first (the test script on that request auto-sets the {{universityId}} variable).",
+          "name": "Register (Student)",
+          "description": "Register a student account. `universityId` is required for students — run 'List Active Universities' first so the {{universityId}} variable is set automatically.\n\nTo register an **admin**, omit `universityId` entirely and set `\"role\": \"admin\"` (or promote via the database directly for the first admin).",
           "request": {
             "method": "POST",
             "header": [
@@ -85,6 +85,37 @@
                   "  const body = pm.response.json();",
                   "  pm.collectionVariables.set('token', body.data.token);",
                   "  pm.collectionVariables.set('sellerId', body.data.user._id);",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Register (Admin)",
+          "description": "Register an admin account. Omit `universityId` — admins are not school-locked and can manage the entire platform. After registering, update the user's role to 'admin' directly in MongoDB (or use a seed script) since the public endpoint defaults to 'user'.",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}{{apiPrefix}}/auth/register",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Platform Admin\",\n  \"email\": \"admin@vendora.com\",\n  \"password\": \"AdminPass1\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 201) {",
+                  "  const body = pm.response.json();",
+                  "  pm.collectionVariables.set('adminToken', body.data.token);",
                   "}"
                 ]
               }
