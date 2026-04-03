@@ -56,6 +56,16 @@ const UserSchema = new mongoose.Schema(
       trim: true,
       match: [/^\+?[0-9]{7,15}$/, "Please provide a valid phone number"],
     },
+    /**
+     * The university this user belongs to.
+     * Set during registration; determines which products the user can see and buy.
+     * Not required at schema level so admin accounts can exist without one.
+     */
+    universityId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "University",
+      default: null,
+    },
     profilePicture: { type: String, default: null },
     role: {
       type: String,
@@ -82,6 +92,7 @@ const UserSchema = new mongoose.Schema(
 // NOTE: email index is already created by the `unique: true` field option above.
 // Only add non-unique additional indexes here.
 UserSchema.index({ role: 1 });
+UserSchema.index({ universityId: 1 });
 
 // ─── Pre-save: Hash password ──────────────────────────────────────────────────
 // Mongoose 7+ async hooks: do NOT call next() — just return early or let the

@@ -21,6 +21,7 @@ const orderRoutes = require("./routes/orderRoutes");
 const adminRoutes = require("./routes/adminRoutes");
 const reviewRoutes = require("./routes/reviewRoutes");
 const webhookRoutes = require("./routes/webhookRoutes");
+const universityRoutes = require("./routes/universityRoutes");
 
 const app = express();
 
@@ -81,6 +82,8 @@ app.use(`${API_PREFIX}/products`, productRoutes);
 app.use(`${API_PREFIX}/orders`, orderRoutes);
 app.use(`${API_PREFIX}/admin`, adminRoutes);
 app.use(`${API_PREFIX}/reviews`, reviewRoutes);
+// Public: returns active universities for the registration school-picker
+app.use(`${API_PREFIX}/universities`, universityRoutes);
 
 // ── 404 handler ────────────────────────────────────────────────────────────────
 app.use((req, res) => {

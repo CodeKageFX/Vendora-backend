@@ -2,34 +2,55 @@
  * Product Service
  * Handles product CRUD, listing queries, and status management.
  */
-const Product = require('../models/Product');
-const { PRODUCT_STATUS } = require('../models/Product');
-const AppError = require('../utils/AppError');
-const { buildPagination, parsePagination } = require('../utils/helpers');
-const logger = require('../utils/logger');
+const Product = require("../models/Product");
+const { PRODUCT_STATUS } = require("../models/Product");
+const AppError = require("../utils/AppError");
+const { buildPagination, parsePagination } = require("../utils/helpers");
+const logger = require("../utils/logger");
 
 /**
- * Create a new product listing
- * @param {string} sellerId
- * @param {object} data - Validated product data
+ * Create a new product listing.
+ * The seller's universityId is automatically stamped onto the listing so
+ * products are always scoped to the correct school.
+ *
+ * @param {object} seller - The authenticated seller (User document with universityId)
+ * @param {object} data   - Validated product data
  */
-const createProduct = async (sellerId, data) => {
-  const product = await Product.create({ ...data, sellerId });
-  logger.info(`Product created: ${product._id} by seller ${sellerId}`);
+const createProduct = async (seller, data) => {
+  const product = await Product.create({
+    ...data,
+    sellerId: seller._id,
+    universityId: seller.universityId, // school-lock stamp
+  });
+  logger.info(
+    `Product created: ${product._id} by seller ${seller._id} (university: ${seller.universityId})`,
+  );
   return product;
 };
 
 /**
- * List products with filtering, search, and pagination
- * @param {object} queryParams - Validated query parameters
+ * List products with filtering, search, and pagination.
+ *
+ * School-lock behaviour:
+ *   - If universityId is provided (from the logged-in user or the query string),
+ *     results are scoped to that university.
+ *   - If no universityId is present (fully unauthenticated, no query param),
+ *     all active products are returned — suitable for admin/search use.
+ *
+ * @param {object} queryParams  - Validated query parameters
+ * @param {string} [universityId] - Caller-supplied university scope
  */
-const listProducts = async (queryParams) => {
+const listProducts = async (queryParams, universityId) => {
   const { page, limit, skip } = parsePagination(queryParams);
-  const { category, condition, minPrice, maxPrice, search, sortBy, sortOrder } = queryParams;
+  const { category, condition, minPrice, maxPrice, search, sortBy, sortOrder } =
+    queryParams;
 
   const filter = { status: PRODUCT_STATUS.ACTIVE };
 
-  if (category) filter.category = new RegExp(category, 'i');
+  // School-lock: only show listings from the user's university
+  if (universityId) filter.universityId = universityId;
+
+  if (category) filter.category = new RegExp(category, "i");
   if (condition) filter.condition = condition;
   if (minPrice !== undefined || maxPrice !== undefined) {
     filter.price = {};
@@ -40,14 +61,14 @@ const listProducts = async (queryParams) => {
     filter.$text = { $search: search };
   }
 
-  const sort = { [sortBy || 'createdAt']: sortOrder === 'asc' ? 1 : -1 };
+  const sort = { [sortBy || "createdAt"]: sortOrder === "asc" ? 1 : -1 };
 
   const [products, total] = await Promise.all([
     Product.find(filter)
       .sort(sort)
       .skip(skip)
       .limit(limit)
-      .populate('sellerId', 'name profilePicture rating'),
+      .populate("sellerId", "name profilePicture rating"),
     Product.countDocuments(filter),
   ]);
 
@@ -62,10 +83,10 @@ const getProductById = async (productId) => {
   const product = await Product.findByIdAndUpdate(
     productId,
     { $inc: { viewCount: 1 } },
-    { new: true }
-  ).populate('sellerId', 'name profilePicture rating sellerStats');
+    { new: true },
+  ).populate("sellerId", "name profilePicture rating sellerStats");
 
-  if (!product) throw new AppError('Product not found.', 404);
+  if (!product) throw new AppError("Product not found.", 404);
   return product;
 };
 
@@ -78,10 +99,10 @@ const getProductById = async (productId) => {
 const updateProduct = async (productId, sellerId, updates) => {
   // Restrict update to non-sold, non-removed products
   const product = await Product.findOne({ _id: productId, sellerId });
-  if (!product) throw new AppError('Product not found or access denied.', 404);
+  if (!product) throw new AppError("Product not found or access denied.", 404);
 
   if (product.status === PRODUCT_STATUS.SOLD) {
-    throw new AppError('Sold products cannot be edited.', 400);
+    throw new AppError("Sold products cannot be edited.", 400);
   }
 
   Object.assign(product, updates);
@@ -98,10 +119,10 @@ const updateProduct = async (productId, sellerId, updates) => {
  */
 const deleteProduct = async (productId, sellerId) => {
   const product = await Product.findOne({ _id: productId, sellerId });
-  if (!product) throw new AppError('Product not found or access denied.', 404);
+  if (!product) throw new AppError("Product not found or access denied.", 404);
 
   if (product.status === PRODUCT_STATUS.SOLD) {
-    throw new AppError('Sold products cannot be removed.', 400);
+    throw new AppError("Sold products cannot be removed.", 400);
   }
 
   product.status = PRODUCT_STATUS.REMOVED;
@@ -139,4 +160,3 @@ module.exports = {
   deleteProduct,
   getProductsBySeller,
 };
-

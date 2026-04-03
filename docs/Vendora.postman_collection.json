@@ -47,6 +47,12 @@
       "key": "paymentRef",
       "value": "",
       "type": "string"
+    },
+    {
+      "key": "universityId",
+      "value": "",
+      "type": "string",
+      "description": "MongoDB ObjectId of a university — auto-set by 'List Active Universities' test script."
     }
   ],
   "item": [
@@ -55,6 +61,7 @@
       "item": [
         {
           "name": "Register",
+          "description": "Create a new user account. `universityId` is required — fetch one from GET /universities first (the test script on that request auto-sets the {{universityId}} variable).",
           "request": {
             "method": "POST",
             "header": [
@@ -66,7 +73,7 @@
             "url": "{{baseUrl}}{{apiPrefix}}/auth/register",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"name\": \"Test Buyer\",\n  \"email\": \"buyer@example.com\",\n  \"password\": \"SecurePass1\",\n  \"phone\": \"+2348012345678\"\n}"
+              "raw": "{\n  \"name\": \"Test Buyer\",\n  \"email\": \"buyer@example.com\",\n  \"password\": \"SecurePass1\",\n  \"phone\": \"+2348012345678\",\n  \"universityId\": \"{{universityId}}\"\n}"
             }
           },
           "event": [
@@ -665,6 +672,109 @@
             ],
             "url": "{{baseUrl}}{{apiPrefix}}/admin/users/{{sellerId}}/unban"
           }
+        },
+        {
+          "name": "List All Universities (admin)",
+          "description": "Returns all universities including disabled ones. Admin only.",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}{{apiPrefix}}/admin/universities"
+          }
+        },
+        {
+          "name": "Create University",
+          "description": "Add a new university to the platform. Once created, it appears in the registration school-picker for students.",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}{{apiPrefix}}/admin/universities",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"University of Lagos\",\n  \"shortName\": \"UNILAG\",\n  \"location\": \"Lagos, Nigeria\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 201) {",
+                  "  const body = pm.response.json();",
+                  "  pm.collectionVariables.set('universityId', body.data.university._id);",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Update University (enable/disable)",
+          "description": "Update a university's name, shortName, location, or toggle isActive. Set isActive=false to hide it from the registration dropdown (existing users are unaffected).",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}{{apiPrefix}}/admin/universities/{{universityId}}",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"isActive\": false\n}"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "🏫 Universities",
+      "description": "Public endpoint for listing active universities (used in the registration school-picker). No authentication required.\n\n**Recommended flow before registering:**\n1. Call 'List Active Universities' → copy an `_id` value\n2. Paste it into the Register body as `universityId` (or let the test script auto-set {{universityId}})\n3. Proceed with registration",
+      "item": [
+        {
+          "name": "List Active Universities",
+          "description": "Returns all active universities. Use the `_id` of a result as the `universityId` when registering. No auth required.",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}{{apiPrefix}}/universities"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "  const body = pm.response.json();",
+                  "  const universities = body.data.universities;",
+                  "  if (universities && universities.length > 0) {",
+                  "    pm.collectionVariables.set('universityId', universities[0]._id);",
+                  "    console.log('universityId set to:', universities[0]._id, '-', universities[0].name);",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
         }
       ]
     },

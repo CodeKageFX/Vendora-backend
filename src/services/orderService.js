@@ -3,39 +3,54 @@
  * Manages order lifecycle: creation, shipping, disputes.
  * The actual fund flow is handled by escrowService.
  */
-const Order = require('../models/Order');
-const Product = require('../models/Product');
-const { PRODUCT_STATUS } = require('../models/Product');
-const { ORDER_STATUS } = require('../models/Order');
-const AppError = require('../utils/AppError');
-const paymentService = require('./paymentService');
-const escrowService = require('./escrowService');
-const { generateReference } = require('../utils/helpers');
-const { buildPagination, parsePagination } = require('../utils/helpers');
-const eventEmitter = require('../events/eventEmitter');
-const logger = require('../utils/logger');
+const Order = require("../models/Order");
+const Product = require("../models/Product");
+const { PRODUCT_STATUS } = require("../models/Product");
+const { ORDER_STATUS } = require("../models/Order");
+const AppError = require("../utils/AppError");
+const paymentService = require("./paymentService");
+const escrowService = require("./escrowService");
+const { generateReference } = require("../utils/helpers");
+const { buildPagination, parsePagination } = require("../utils/helpers");
+const eventEmitter = require("../events/eventEmitter");
+const logger = require("../utils/logger");
 
 /**
  * Create a new order and initialize Paystack payment.
  * Order starts in PENDING_PAYMENT — only transitions to FUNDS_HELD after webhook confirms payment.
  *
- * @param {string} buyerId
+ * @param {object} buyer - The full buyer User document (from req.user)
  * @param {{ productId }} data
  * @returns {{ order, paymentUrl, reference }}
  */
-const createOrder = async (buyerId, { productId }) => {
+const createOrder = async (buyer, { productId }) => {
+  const buyerId = buyer._id;
+
   // Fetch and validate product
   const product = await Product.findById(productId);
-  if (!product) throw new AppError('Product not found.', 404);
+  if (!product) throw new AppError("Product not found.", 404);
   if (product.status !== PRODUCT_STATUS.ACTIVE) {
-    throw new AppError('This product is no longer available.', 400);
+    throw new AppError("This product is no longer available.", 400);
   }
   if (product.sellerId.toString() === buyerId.toString()) {
-    throw new AppError('You cannot purchase your own product.', 400);
+    throw new AppError("You cannot purchase your own product.", 400);
+  }
+
+  // ── School-lock enforcement ──────────────────────────────────────────────────
+  // The buyer can only purchase products listed within their own university.
+  if (
+    buyer.universityId &&
+    product.universityId &&
+    buyer.universityId.toString() !== product.universityId.toString()
+  ) {
+    throw new AppError(
+      "You can only purchase products listed within your university.",
+      403,
+    );
   }
 
   const { platformFee } = escrowService.calculateFees(product.price);
-  const reference = generateReference('ORD');
+  const reference = generateReference("ORD");
 
   // Create order in PENDING_PAYMENT state
   const order = await Order.create({
@@ -49,7 +64,7 @@ const createOrder = async (buyerId, { productId }) => {
   });
 
   // Initialize Paystack payment session
-  const buyer = await require('../models/User').findById(buyerId).select('email name');
+  // (buyer object already fetched — reuse it)
   const paymentData = await paymentService.initializePayment({
     email: buyer.email,
     amountNaira: product.price,
@@ -62,8 +77,10 @@ const createOrder = async (buyerId, { productId }) => {
     },
   });
 
-  logger.info(`Order created: ${order._id} by buyer ${buyerId} for product ${productId}`);
-  eventEmitter.emit('order:created', order);
+  logger.info(
+    `Order created: ${order._id} by buyer ${buyerId} for product ${productId}`,
+  );
+  eventEmitter.emit("order:created", order);
 
   return {
     order,
@@ -82,18 +99,18 @@ const createOrder = async (buyerId, { productId }) => {
  */
 const getOrderById = async (orderId, user) => {
   const order = await Order.findById(orderId)
-    .populate('productId', 'title images price')
-    .populate('buyerId', 'name email profilePicture')
-    .populate('sellerId', 'name email profilePicture');
+    .populate("productId", "title images price")
+    .populate("buyerId", "name email profilePicture")
+    .populate("sellerId", "name email profilePicture");
 
-  if (!order) throw new AppError('Order not found.', 404);
+  if (!order) throw new AppError("Order not found.", 404);
 
   const isOwner =
     order.buyerId._id.toString() === user._id.toString() ||
     order.sellerId._id.toString() === user._id.toString();
 
-  if (!isOwner && user.role !== 'admin') {
-    throw new AppError('You do not have access to this order.', 403);
+  if (!isOwner && user.role !== "admin") {
+    throw new AppError("You do not have access to this order.", 403);
   }
 
   return order;
@@ -118,9 +135,9 @@ const getUserOrders = async (userId, queryParams) => {
       .sort({ createdAt: -1 })
       .skip(skip)
       .limit(limit)
-      .populate('productId', 'title images price')
-      .populate('buyerId', 'name profilePicture')
-      .populate('sellerId', 'name profilePicture'),
+      .populate("productId", "title images price")
+      .populate("buyerId", "name profilePicture")
+      .populate("sellerId", "name profilePicture"),
     Order.countDocuments(filter),
   ]);
 
@@ -135,12 +152,12 @@ const getUserOrders = async (userId, queryParams) => {
  */
 const markAsShipped = async (orderId, sellerId, shippingInfo = {}) => {
   const order = await Order.findOne({ _id: orderId, sellerId });
-  if (!order) throw new AppError('Order not found or access denied.', 404);
+  if (!order) throw new AppError("Order not found or access denied.", 404);
 
   if (order.status !== ORDER_STATUS.FUNDS_HELD) {
     throw new AppError(
       `Cannot mark as shipped. Order is in ${order.status} state. Payment must be confirmed first.`,
-      400
+      400,
     );
   }
 
@@ -153,7 +170,7 @@ const markAsShipped = async (orderId, sellerId, shippingInfo = {}) => {
   await order.save();
 
   logger.info(`Order ${orderId} marked as SHIPPED by seller ${sellerId}`);
-  eventEmitter.emit('order:shipped', order);
+  eventEmitter.emit("order:shipped", order);
 
   return order;
 };
@@ -165,21 +182,25 @@ const markAsShipped = async (orderId, sellerId, shippingInfo = {}) => {
  */
 const confirmDelivery = async (orderId, buyerId) => {
   const order = await Order.findById(orderId);
-  if (!order) throw new AppError('Order not found.', 404);
+  if (!order) throw new AppError("Order not found.", 404);
 
   if (order.buyerId.toString() !== buyerId.toString()) {
-    throw new AppError('Only the buyer can confirm delivery.', 403);
+    throw new AppError("Only the buyer can confirm delivery.", 403);
   }
 
   if (order.status !== ORDER_STATUS.SHIPPED) {
     throw new AppError(
       `Cannot confirm delivery. Order must be in SHIPPED state. Current: ${order.status}`,
-      400
+      400,
     );
   }
 
   // Release escrow — this is the critical step
-  const completedOrder = await escrowService.releaseToSeller(orderId, buyerId, 'buyer');
+  const completedOrder = await escrowService.releaseToSeller(
+    orderId,
+    buyerId,
+    "buyer",
+  );
   return completedOrder;
 };
 
@@ -198,8 +219,8 @@ const openDispute = async (orderId, buyerId, reason) => {
 
   if (!order) {
     throw new AppError(
-      'Order not found, or cannot be disputed in its current state. Only orders with funds held or shipped can be disputed.',
-      400
+      "Order not found, or cannot be disputed in its current state. Only orders with funds held or shipped can be disputed.",
+      400,
     );
   }
 
@@ -208,7 +229,7 @@ const openDispute = async (orderId, buyerId, reason) => {
   await order.save();
 
   logger.info(`Order ${orderId} DISPUTED by buyer ${buyerId}: ${reason}`);
-  eventEmitter.emit('order:disputed', order);
+  eventEmitter.emit("order:disputed", order);
 
   return order;
 };
@@ -221,4 +242,3 @@ module.exports = {
   confirmDelivery,
   openDispute,
 };
-

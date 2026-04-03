@@ -5,6 +5,9 @@ const Joi = require("joi");
 
 // ─── Auth ─────────────────────────────────────────────────────────────────────
 
+// Reusable: MongoDB ObjectId validation
+const objectId = Joi.string().hex().length(24);
+
 const registerSchema = Joi.object({
   name: Joi.string().trim().min(2).max(100).required(),
   email: Joi.string().email().lowercase().trim().required(),
@@ -20,6 +23,11 @@ const registerSchema = Joi.object({
   phone: Joi.string()
     .pattern(/^\+?[0-9]{7,15}$/)
     .optional(),
+  /** The university the student attends — required for all new accounts */
+  universityId: objectId.required().messages({
+    "string.length": "universityId must be a valid university ID",
+    "any.required": "Please select your university",
+  }),
 });
 
 const loginSchema = Joi.object({
@@ -84,6 +92,11 @@ const productQuerySchema = Joi.object({
     .valid("price", "createdAt", "viewCount")
     .default("createdAt"),
   sortOrder: Joi.string().valid("asc", "desc").default("desc"),
+  /**
+   * Allows unauthenticated users to browse a specific university's listings.
+   * For authenticated users this is ignored — their university is used automatically.
+   */
+  universityId: objectId.optional(),
 });
 
 // ─── Order ────────────────────────────────────────────────────────────────────
@@ -112,6 +125,21 @@ const createReviewSchema = Joi.object({
   comment: Joi.string().trim().max(1000).optional(),
 });
 
+// ─── University (Admin-managed) ───────────────────────────────────────────────
+
+const createUniversitySchema = Joi.object({
+  name: Joi.string().trim().min(3).max(200).required(),
+  shortName: Joi.string().trim().uppercase().max(20).optional(),
+  location: Joi.string().trim().max(200).optional(),
+});
+
+const updateUniversitySchema = Joi.object({
+  name: Joi.string().trim().min(3).max(200),
+  shortName: Joi.string().trim().uppercase().max(20).allow("", null),
+  location: Joi.string().trim().max(200).allow("", null),
+  isActive: Joi.boolean(),
+}).min(1);
+
 // ─── Admin ────────────────────────────────────────────────────────────────────
 
 const resolveDisputeSchema = Joi.object({
@@ -135,4 +163,6 @@ module.exports = {
   disputeSchema,
   createReviewSchema,
   resolveDisputeSchema,
+  createUniversitySchema,
+  updateUniversitySchema,
 };
