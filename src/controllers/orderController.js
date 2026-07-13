@@ -12,7 +12,7 @@ const createOrder = async (req, res, next) => {
     return successResponse(
       res,
       result,
-      "Order created. Please complete payment using the provided URL.",
+      "Order created. Transfer the specified amount to the virtual account within 30 minutes.",
       201,
     );
   } catch (err) {

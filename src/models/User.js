@@ -132,4 +132,8 @@ UserSchema.virtual("hasPayoutDetails").get(function () {
   );
 });
 
+UserSchema.virtual("joined").get(function () {
+  return this.createdAt;
+});
+
 module.exports = mongoose.model("User", UserSchema);

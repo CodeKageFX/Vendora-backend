@@ -1,0 +1,21 @@
+version: '3.8'
+
+services:
+  mongodb:
+    image: mongo:7.0
+    container_name: vendora-mongodb
+    ports:
+      - "27017:27017"
+    volumes:
+      - vendora_mongo_data:/data/db
+    restart: always
+
+  redis:
+    image: redis:7.0-alpine
+    container_name: vendora-redis
+    ports:
+      - "6379:6379"
+    restart: always
+
+volumes:
+  vendora_mongo_data:

@@ -34,7 +34,7 @@ router.post(
   '/payments',
   captureRawBody,
   attachRawBody,
-  webhookController.handlePaystackWebhook
+  webhookController.handleAlatPayWebhook
 );
 
 module.exports = router;

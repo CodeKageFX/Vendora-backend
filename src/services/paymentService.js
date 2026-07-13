@@ -39,51 +39,57 @@ paystackClient.interceptors.response.use(
   }
 );
 
+const ALATPAY_BASE = process.env.ALATPAY_BASE_URL || 'https://api.alatpay.ng';
+
+const alatPayClient = axios.create({
+  baseURL: ALATPAY_BASE,
+  headers: {
+    'Ocp-Apim-Subscription-Key': process.env.ALATPAY_API_KEY,
+    'Content-Type': 'application/json',
+  },
+  timeout: 30000,
+});
+
+alatPayClient.interceptors.response.use(
+  (res) => res,
+  (err) => {
+    const msg = err.response?.data?.message || err.message;
+    logger.error(`ALATPay API error: ${msg}`, { url: err.config?.url });
+    return Promise.reject(new AppError(`Payment gateway error: ${msg}`, 502));
+  }
+);
+
 /**
- * Initialize a Paystack payment transaction
- * @param {{ email, amountNaira, reference, metadata }} params
- * @returns {{ authorizationUrl, accessCode, reference }}
+ * Create an ALATPay virtual account for order payment
+ * @param {{ email, amountNaira, orderId, phone, firstName, lastName }} params
+ * @returns {Promise<{ virtualBankAccountNumber, bankName, transactionId, expiresAt }>}
  */
-const initializePayment = async ({ email, amountNaira, reference, metadata = {} }) => {
+const createVirtualAccount = async ({ email, amountNaira, orderId, phone, firstName, lastName }) => {
   const payload = {
-    email,
-    amount: nairaToKobo(amountNaira),
-    reference,
-    metadata,
-    callback_url: process.env.PAYSTACK_CALLBACK_URL,
+    businessId: process.env.ALATPAY_BUSINESS_ID,
+    amount: amountNaira,
+    currency: 'NGN',
+    orderId,
+    description: `Payment for Order ${orderId}`,
+    customer: {
+      email,
+      phone: phone || '08000000000',
+      firstName: firstName || 'Buyer',
+      lastName: lastName || 'User',
+    },
   };
 
-  const { data } = await paystackClient.post('/transaction/initialize', payload);
+  const { data } = await alatPayClient.post('/bank-transfer/api/v1/bankTransfer/virtualAccount', payload);
 
   if (!data.status) {
-    throw new AppError('Failed to initialize payment.', 502);
+    throw new AppError('Failed to generate virtual account.', 502);
   }
 
   return {
-    authorizationUrl: data.data.authorization_url,
-    accessCode: data.data.access_code,
-    reference: data.data.reference,
-  };
-};
-
-/**
- * Verify a Paystack transaction by reference
- * @param {string} reference
- * @returns {{ status, amountNaira, gatewayResponse }}
- */
-const verifyPayment = async (reference) => {
-  const { data } = await paystackClient.get(`/transaction/verify/${reference}`);
-
-  if (!data.status) {
-    throw new AppError('Payment verification failed.', 502);
-  }
-
-  const txn = data.data;
-
-  return {
-    status: txn.status, // 'success' | 'failed' | 'abandoned'
-    amountNaira: koboToNaira(txn.amount),
-    gatewayResponse: txn,
+    virtualBankAccountNumber: data.data.virtualBankAccountNumber,
+    bankName: 'Wema Bank',
+    transactionId: data.data.id,
+    expiresAt: new Date(Date.now() + 30 * 60 * 1000), // 30 minutes countdown
   };
 };
 
@@ -174,8 +180,7 @@ const getBanks = async () => {
 };
 
 module.exports = {
-  initializePayment,
-  verifyPayment,
+  createVirtualAccount,
   createTransferRecipient,
   initiateTransfer,
   initiateRefund,

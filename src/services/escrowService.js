@@ -59,11 +59,8 @@ const calculateFees = (amount) => {
  * @param {object} gatewayResponse - Full Paystack response
  */
 const holdFunds = async (orderId, paymentReference, gatewayResponse) => {
-  const session = await mongoose.startSession();
-  session.startTransaction();
-
-  try {
-    const order = await Order.findById(orderId).session(session);
+  const execute = async (session) => {
+    const order = session ? await Order.findById(orderId).session(session) : await Order.findById(orderId);
     if (!order) throw new AppError("Order not found.", 404);
 
     if (order.status !== ORDER_STATUS.PENDING_PAYMENT) {
@@ -81,28 +78,32 @@ const holdFunds = async (orderId, paymentReference, gatewayResponse) => {
     order.paymentReference = paymentReference;
     order.platformFee = platformFee;
     order.autoReleaseAt = autoReleaseAt;
-    await order.save({ session });
+    if (session) {
+      await order.save({ session });
+    } else {
+      await order.save();
+    }
 
     // Create immutable escrow record
-    await EscrowTransaction.create(
-      [
-        {
-          orderId: order._id,
-          buyerId: order.buyerId,
-          sellerId: order.sellerId,
-          amount: order.amount,
-          platformFee,
-          sellerPayout,
-          escrowStatus: ESCROW_STATUS.HELD,
-          paymentReference,
-          paymentGatewayResponse: gatewayResponse,
-          heldAt: new Date(),
-        },
-      ],
-      { session },
-    );
+    const escrowData = {
+      orderId: order._id,
+      buyerId: order.buyerId,
+      sellerId: order.sellerId,
+      amount: order.amount,
+      platformFee,
+      sellerPayout,
+      escrowStatus: ESCROW_STATUS.HELD,
+      paymentReference,
+      paymentGatewayResponse: gatewayResponse,
+      heldAt: new Date(),
+    };
 
-    await session.commitTransaction();
+    if (session) {
+      await EscrowTransaction.create([escrowData], { session });
+    } else {
+      await EscrowTransaction.create(escrowData);
+    }
+
     logger.info(
       `Escrow HELD for order ${orderId}, amount: ${order.amount} NGN`,
     );
@@ -118,11 +119,27 @@ const holdFunds = async (orderId, paymentReference, gatewayResponse) => {
     eventEmitter.emit("order:funds_held", order);
 
     return order;
+  };
+
+  try {
+    const session = await mongoose.startSession();
+    session.startTransaction();
+    try {
+      const result = await execute(session);
+      await session.commitTransaction();
+      session.endSession();
+      return result;
+    } catch (err) {
+      await session.abortTransaction();
+      session.endSession();
+      throw err;
+    }
   } catch (err) {
-    await session.abortTransaction();
+    if (err.message && err.message.includes("Transaction numbers are only allowed")) {
+      logger.warn("Transactions not supported by MongoDB topology. Falling back to non-transaction execution.");
+      return execute(null);
+    }
     throw err;
-  } finally {
-    session.endSession();
   }
 };
 
@@ -134,11 +151,8 @@ const holdFunds = async (orderId, paymentReference, gatewayResponse) => {
  * @returns {object} Updated order
  */
 const releaseToSeller = async (orderId, buyerId, releasedBy = "buyer") => {
-  const session = await mongoose.startSession();
-  session.startTransaction();
-
-  try {
-    const order = await Order.findById(orderId).session(session);
+  const execute = async (session) => {
+    const order = session ? await Order.findById(orderId).session(session) : await Order.findById(orderId);
     if (!order) throw new AppError("Order not found.", 404);
 
     // Buyer validation (skip for auto/admin release)
@@ -162,9 +176,9 @@ const releaseToSeller = async (orderId, buyerId, releasedBy = "buyer") => {
       );
     }
 
-    const escrow = await EscrowTransaction.findOne({
-      orderId: order._id,
-    }).session(session);
+    const escrow = session
+      ? await EscrowTransaction.findOne({ orderId: order._id }).session(session)
+      : await EscrowTransaction.findOne({ orderId: order._id });
     if (!escrow) throw new AppError("Escrow record not found.", 404);
 
     if (escrow.escrowStatus !== ESCROW_STATUS.HELD) {
@@ -175,7 +189,7 @@ const releaseToSeller = async (orderId, buyerId, releasedBy = "buyer") => {
     }
 
     // Get seller's payout details
-    const seller = await User.findById(order.sellerId).session(session);
+    const seller = session ? await User.findById(order.sellerId).session(session) : await User.findById(order.sellerId);
     if (!seller?.payoutDetails?.paystackRecipientCode) {
       throw new AppError("Seller has not set up payout details.", 400);
     }
@@ -196,29 +210,37 @@ const releaseToSeller = async (orderId, buyerId, releasedBy = "buyer") => {
     escrow.payoutReference = transferResult.reference;
     escrow.releasedAt = now;
     escrow.releasedBy = releasedBy;
-    await escrow.save({ session });
+    if (session) {
+      await escrow.save({ session });
+    } else {
+      await escrow.save();
+    }
 
     // Update order
     order.status = ORDER_STATUS.COMPLETED;
     order.deliveryConfirmedAt = now;
     order.escrowReleasedAt = now;
     if (releasedBy === "auto") order.wasAutoReleased = true;
-    await order.save({ session });
+    if (session) {
+      await order.save({ session });
+    } else {
+      await order.save();
+    }
 
     // Update seller stats
-    await User.findByIdAndUpdate(
-      order.sellerId,
-      {
-        $inc: {
-          "sellerStats.totalSales": 1,
-          "sellerStats.totalRevenue": escrow.sellerPayout,
-          "sellerStats.completedOrders": 1,
-        },
+    const updateQuery = {
+      $inc: {
+        "sellerStats.totalSales": 1,
+        "sellerStats.totalRevenue": escrow.sellerPayout,
+        "sellerStats.completedOrders": 1,
       },
-      { session },
-    );
+    };
+    if (session) {
+      await User.findByIdAndUpdate(order.sellerId, updateQuery, { session });
+    } else {
+      await User.findByIdAndUpdate(order.sellerId, updateQuery);
+    }
 
-    await session.commitTransaction();
     logger.info(
       `Escrow RELEASED for order ${orderId}: ${escrow.sellerPayout} NGN → seller ${order.sellerId} [by: ${releasedBy}]`,
     );
@@ -229,11 +251,27 @@ const releaseToSeller = async (orderId, buyerId, releasedBy = "buyer") => {
     eventEmitter.emit("order:escrow_released", order);
 
     return order;
+  };
+
+  try {
+    const session = await mongoose.startSession();
+    session.startTransaction();
+    try {
+      const result = await execute(session);
+      await session.commitTransaction();
+      session.endSession();
+      return result;
+    } catch (err) {
+      await session.abortTransaction();
+      session.endSession();
+      throw err;
+    }
   } catch (err) {
-    await session.abortTransaction();
+    if (err.message && err.message.includes("Transaction numbers are only allowed")) {
+      logger.warn("Transactions not supported by MongoDB topology. Falling back to non-transaction execution.");
+      return execute(null);
+    }
     throw err;
-  } finally {
-    session.endSession();
   }
 };
 
@@ -245,11 +283,8 @@ const releaseToSeller = async (orderId, buyerId, releasedBy = "buyer") => {
  * @returns {object} Updated order
  */
 const refundToBuyer = async (orderId, adminId) => {
-  const session = await mongoose.startSession();
-  session.startTransaction();
-
-  try {
-    const order = await Order.findById(orderId).session(session);
+  const execute = async (session) => {
+    const order = session ? await Order.findById(orderId).session(session) : await Order.findById(orderId);
     if (!order) throw new AppError("Order not found.", 404);
 
     if (
@@ -262,9 +297,9 @@ const refundToBuyer = async (orderId, adminId) => {
       throw new AppError(`Cannot refund order in ${order.status} state.`, 400);
     }
 
-    const escrow = await EscrowTransaction.findOne({
-      orderId: order._id,
-    }).session(session);
+    const escrow = session
+      ? await EscrowTransaction.findOne({ orderId: order._id }).session(session)
+      : await EscrowTransaction.findOne({ orderId: order._id });
     if (!escrow || escrow.escrowStatus !== ESCROW_STATUS.HELD) {
       throw new AppError("No held escrow found for this order.", 400);
     }
@@ -280,14 +315,21 @@ const refundToBuyer = async (orderId, adminId) => {
     escrow.escrowStatus = ESCROW_STATUS.REFUNDED;
     escrow.releasedAt = now;
     escrow.releasedBy = "admin";
-    await escrow.save({ session });
+    if (session) {
+      await escrow.save({ session });
+    } else {
+      await escrow.save();
+    }
 
     order.status = ORDER_STATUS.REFUNDED;
     order.disputeResolvedAt = now;
     order.disputeResolvedBy = adminId;
-    await order.save({ session });
+    if (session) {
+      await order.save({ session });
+    } else {
+      await order.save();
+    }
 
-    await session.commitTransaction();
     logger.info(
       `Escrow REFUNDED for order ${orderId}: ${escrow.amount} NGN → buyer ${order.buyerId}`,
     );
@@ -295,11 +337,27 @@ const refundToBuyer = async (orderId, adminId) => {
     eventEmitter.emit("order:refunded", order);
 
     return order;
+  };
+
+  try {
+    const session = await mongoose.startSession();
+    session.startTransaction();
+    try {
+      const result = await execute(session);
+      await session.commitTransaction();
+      session.endSession();
+      return result;
+    } catch (err) {
+      await session.abortTransaction();
+      session.endSession();
+      throw err;
+    }
   } catch (err) {
-    await session.abortTransaction();
+    if (err.message && err.message.includes("Transaction numbers are only allowed")) {
+      logger.warn("Transactions not supported by MongoDB topology. Falling back to non-transaction execution.");
+      return execute(null);
+    }
     throw err;
-  } finally {
-    session.endSession();
   }
 };
 

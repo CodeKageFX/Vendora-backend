@@ -50,7 +50,6 @@ const createOrder = async (buyer, { productId }) => {
   }
 
   const { platformFee } = escrowService.calculateFees(product.price);
-  const reference = generateReference("ORD");
 
   // Create order in PENDING_PAYMENT state
   const order = await Order.create({
@@ -60,22 +59,24 @@ const createOrder = async (buyer, { productId }) => {
     amount: product.price,
     platformFee,
     status: ORDER_STATUS.PENDING_PAYMENT,
-    paymentReference: reference,
   });
 
-  // Initialize Paystack payment session
-  // (buyer object already fetched — reuse it)
-  const paymentData = await paymentService.initializePayment({
+  // Create ALATPay virtual account
+  const paymentData = await paymentService.createVirtualAccount({
     email: buyer.email,
     amountNaira: product.price,
-    reference,
-    metadata: {
-      orderId: order._id.toString(),
-      productId: product._id.toString(),
-      buyerId,
-      sellerI: product.sellerId.toString(),
-    },
+    orderId: order._id.toString(),
+    phone: buyer.phone,
+    firstName: buyer.name ? buyer.name.split(' ')[0] : 'Buyer',
+    lastName: buyer.name ? (buyer.name.split(' ')[1] || 'User') : 'User',
   });
+
+  // Update order with ALATPay virtual account details
+  order.paymentReference = paymentData.transactionId;
+  order.virtualAccountNumber = paymentData.virtualBankAccountNumber;
+  order.virtualAccountBank = paymentData.bankName;
+  order.virtualAccountExpiresAt = paymentData.expiresAt;
+  await order.save();
 
   logger.info(
     `Order created: ${order._id} by buyer ${buyerId} for product ${productId}`,
@@ -84,8 +85,9 @@ const createOrder = async (buyer, { productId }) => {
 
   return {
     order,
-    paymentUrl: paymentData.authorizationUrl,
-    reference: paymentData.reference,
+    virtualAccountNumber: paymentData.virtualBankAccountNumber,
+    bankName: paymentData.bankName,
+    expiresAt: paymentData.expiresAt,
   };
 };
 

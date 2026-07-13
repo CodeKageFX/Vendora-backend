@@ -26,6 +26,19 @@ const verifyPaystackWebhook = (rawBody, paystackSignature) => {
 };
 
 /**
+ * Verify ALATPay webhook signature using HMAC-SHA256
+ * @param {string} rawBody - Raw request body string
+ * @param {string} alatpaySignature - Signature from request header
+ * @returns {boolean}
+ */
+const verifyAlatPayWebhook = (rawBody, alatpaySignature) => {
+  const secret = process.env.ALATPAY_WEBHOOK_SECRET;
+  if (!secret) return false;
+  const hash = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
+  return hash === alatpaySignature;
+};
+
+/**
  * Build pagination metadata
  * @param {number} total - Total count of documents
  * @param {number} page - Current page number
@@ -79,6 +92,7 @@ const generateReference = (prefix = 'VND') => {
 module.exports = {
   generateHmacHash,
   verifyPaystackWebhook,
+  verifyAlatPayWebhook,
   buildPagination,
   parsePagination,
   koboToNaira,

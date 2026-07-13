@@ -58,6 +58,18 @@ const OrderSchema = new mongoose.Schema(
       unique: true,
       sparse: true,
     },
+    virtualAccountNumber: {
+      type: String,
+      default: null,
+    },
+    virtualAccountBank: {
+      type: String,
+      default: null,
+    },
+    virtualAccountExpiresAt: {
+      type: Date,
+      default: null,
+    },
     /** Shipping tracking information provided by seller */
     shippingInfo: {
       carrier: { type: String },

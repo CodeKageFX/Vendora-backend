@@ -12,9 +12,9 @@
  */
 const escrowService = require('../services/escrowService');
 const Order = require('../models/Order');
-const EscrowTransaction = require('../models/EscrowTransaction');
-const { ORDER_STATUS } = require('../models/Order');
-const { verifyPaystackWebhook, koboToNaira } = require('../utils/helpers');
+const { ORDER_STATUS } = Order
+
+const { verifyAlatPayWebhook } = require('../utils/helpers');
 const logger = require('../utils/logger');
 
 /**
@@ -23,9 +23,9 @@ const logger = require('../utils/logger');
  * IMPORTANT: This route must receive the RAW request body (not JSON parsed)
  * so the HMAC signature can be verified against the original payload.
  */
-const handlePaystackWebhook = async (req, res) => {
+const handleAlatPayWebhook = async (req, res) => {
   // ── Step 1: Verify Signature ────────────────────────────────────────────────
-  const signature = req.headers['x-paystack-signature'];
+  const signature = req.headers['x-alatpay-signature'];
   const rawBody = req.rawBody; // Set by express.raw() middleware on this route
 
   if (!signature || !rawBody) {
@@ -33,48 +33,28 @@ const handlePaystackWebhook = async (req, res) => {
     return res.status(400).json({ success: false, message: 'Invalid webhook request.' });
   }
 
-  const isValid = verifyPaystackWebhook(rawBody, signature);
+  const isValid = verifyAlatPayWebhook(rawBody, signature);
   if (!isValid) {
     logger.warn('Webhook signature verification FAILED. Possible tampering detected.');
     return res.status(401).json({ success: false, message: 'Invalid signature.' });
   }
 
-  // ── Step 2: Always respond 200 quickly (Paystack requires this) ─────────────
-  // Process asynchronously to avoid Paystack timeout
+  // ── Step 2: Always respond 200 quickly to avoid timeouts ─────────────────────
   res.status(200).json({ success: true });
 
   // ── Step 3: Parse and Route Event ───────────────────────────────────────────
-  const event = JSON.parse(rawBody);
-  const { event: eventType, data } = event;
-
-  logger.info(`Paystack webhook received: ${eventType}`, { reference: data?.reference });
-
   try {
-    switch (eventType) {
-      case 'charge.success':
-        await handleChargeSuccess(data);
-        break;
+    const event = JSON.parse(rawBody);
+    logger.info(`ALATPay webhook received:`, { event });
 
-      case 'transfer.success':
-        await handleTransferSuccess(data);
-        break;
-
-      case 'transfer.failed':
-      case 'transfer.reversed':
-        await handleTransferFailure(data, eventType);
-        break;
-
-      case 'refund.processed':
-        logger.info(`Refund confirmed for reference: ${data.transaction_reference}`);
-        break;
-
-      default:
-        logger.info(`Unhandled Paystack event: ${eventType}`);
+    if (event.status === true && event.data && event.data.status === 'success') {
+      await handleChargeSuccess(event.data);
+    } else {
+      logger.info(`Unhandled ALATPay event or status not success:`, { event });
     }
   } catch (err) {
-    logger.error(`Webhook processing error [${eventType}]: ${err.message}`, {
+    logger.error(`Webhook processing error: ${err.message}`, {
       stack: err.stack,
-      reference: data?.reference,
     });
   }
 };
@@ -84,8 +64,8 @@ const handlePaystackWebhook = async (req, res) => {
  * Transitions order from PENDING_PAYMENT → FUNDS_HELD
  */
 const handleChargeSuccess = async (data) => {
-  const reference = data.reference;
-  const amountNaira = koboToNaira(data.amount);
+  const reference = data.id;
+  const amountNaira = data.amount;
 
   // Find the pending order by payment reference
   const order = await Order.findOne({
@@ -144,5 +124,5 @@ const handleTransferFailure = async (data, eventType) => {
   // In production: alert admin via email/Slack, flag escrow record for retry
 };
 
-module.exports = { handlePaystackWebhook };
+module.exports = { handleAlatPayWebhook };
 
