@@ -97,6 +97,32 @@ const openDispute = async (req, res, next) => {
   }
 };
 
+/** POST /orders/:id/simulate-payment */
+const simulatePayment = async (req, res, next) => {
+  try {
+    const Order = require("../models/Order");
+    const order = await Order.findById(req.params.id);
+    if (!order) {
+      return res.status(404).json({ success: false, message: "Order not found" });
+    }
+    
+    if (order.status !== "PENDING_PAYMENT") {
+      return res.status(400).json({ success: false, message: "Order is already paid" });
+    }
+
+    const escrowService = require("../services/escrowService");
+    await escrowService.holdFunds(order._id.toString(), `SIM-${Date.now()}`, {
+      status: "success",
+      simulated: true,
+      gateway: "demo"
+    });
+
+    return successResponse(res, null, "Demo payment simulated successfully.");
+  } catch (err) {
+    next(err);
+  }
+};
+
 module.exports = {
   createOrder,
   getOrder,
@@ -104,4 +130,5 @@ module.exports = {
   shipOrder,
   confirmDelivery,
   openDispute,
+  simulatePayment,
 };

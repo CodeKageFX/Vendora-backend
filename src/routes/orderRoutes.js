@@ -27,6 +27,7 @@ router.get('/:id', orderController.getOrder);
 router.post('/:id/ship', validate(shipOrderSchema), orderController.shipOrder);
 router.post('/:id/confirm-delivery', orderController.confirmDelivery);
 router.post('/:id/dispute', validate(disputeSchema), orderController.openDispute);
+router.post('/:id/simulate-payment', orderController.simulatePayment);
 
 module.exports = router;
 
