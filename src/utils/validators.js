@@ -68,7 +68,7 @@ const createProductSchema = Joi.object({
   category: Joi.string().trim().min(2).max(100).required(),
   images: Joi.array().items(Joi.string().uri()).max(10).default([]),
   location: Joi.string().trim().max(200).optional(),
-  condition: Joi.string().valid("NEW", "USED_NEW", "USED_GOOD", "USED_FAIR").default("NEW"),
+  condition: Joi.string().valid("NEW", "FAIRLY_USED", "USED").default("NEW"),
 });
 
 const updateProductSchema = Joi.object({
